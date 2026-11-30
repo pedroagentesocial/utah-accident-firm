@@ -1,6 +1,7 @@
 /**
  * Contact / "start my claim" form endpoint.
- * POST JSON or form-encoded -> Zod validation -> Resend email.
+ * POST JSON or form-encoded -> Zod validation -> GoHighLevel webhook
+ * (CONTACT_WEBHOOK_URL) or, if that is missing, Resend email.
  * Requires explicit consent. Runs server-side only (Vercel function).
  */
 export const prerender = false;
@@ -8,6 +9,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import {
+  CONTACT_WEBHOOK_URL,
   RESEND_API_KEY,
   CONTACT_TO_EMAIL,
   CONTACT_FROM_EMAIL,
@@ -68,7 +70,53 @@ export const POST: APIRoute = async ({ request }) => {
   // Silently accept honeypot hits (pretend success, send nothing).
   if (data.company) return json({ ok: true });
 
-  // Without Resend configured: accept only in local dev. In production that
+  const answerLines =
+    data.answers && Object.keys(data.answers).length
+      ? Object.entries(data.answers).map(([k, v]) => `  - ${k}: ${v}`)
+      : [];
+
+  // Preferred channel: GoHighLevel inbound webhook (creates the contact + a note).
+  if (CONTACT_WEBHOOK_URL) {
+    const [firstName, ...rest] = data.name.split(/\s+/);
+    const details = [
+      `Phone: ${data.phone}`,
+      data.email ? `Email: ${data.email}` : null,
+      data.city ? `City: ${data.city}` : null,
+      `Language: ${data.lang}`,
+      data.source ? `Form: ${data.source}` : null,
+      ...(answerLines.length ? ['', 'Quiz answers:', ...answerLines] : []),
+      '',
+      data.message || '(no message)',
+    ]
+      .filter((l) => l !== null)
+      .join('\n');
+    try {
+      const res = await fetch(CONTACT_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          firstName,
+          lastName: rest.join(' '),
+          phone: data.phone,
+          email: data.email || '',
+          city: data.city,
+          language: data.lang,
+          source: `Sitio web: ${data.source ?? 'contacto'}`,
+          details,
+        }),
+      });
+      if (!res.ok) {
+        console.error('[contact] webhook status', res.status);
+        return json({ ok: false, error: 'send_failed' }, 502);
+      }
+      return json({ ok: true, delivered: true });
+    } catch (err) {
+      console.error('[contact] webhook error:', err);
+      return json({ ok: false, error: 'send_failed' }, 502);
+    }
+  }
+
+  // Without a webhook or Resend configured: accept only in local dev. In production that
   // would answer "sent" while the lead goes nowhere, so it is an error and the
   // form shows its fallback (email).
   if (!RESEND_API_KEY || !CONTACT_TO_EMAIL || !CONTACT_FROM_EMAIL) {
@@ -85,11 +133,6 @@ export const POST: APIRoute = async ({ request }) => {
     data.lang === 'es'
       ? `Nuevo reclamo: ${data.name}`
       : `New claim inquiry: ${data.name}`;
-
-  const answerLines =
-    data.answers && Object.keys(data.answers).length
-      ? Object.entries(data.answers).map(([k, v]) => `  - ${k}: ${v}`)
-      : [];
 
   const lines = [
     `Name: ${data.name}`,

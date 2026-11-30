@@ -59,7 +59,9 @@ export default defineConfig({
   // Type-safe environment variables (astro:env). Secrets stay server-only.
   env: {
     schema: {
-      // --- Contact form (Resend) — server secrets, never shipped to the client ---
+      // --- Contact form: GoHighLevel inbound webhook (preferred) ---
+      CONTACT_WEBHOOK_URL: envField.string({ context: 'server', access: 'secret', optional: true }),
+      // --- Contact form (Resend, fallback) — server secrets, never shipped to the client ---
       RESEND_API_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
       CONTACT_TO_EMAIL: envField.string({ context: 'server', access: 'secret', optional: true }),
       CONTACT_FROM_EMAIL: envField.string({ context: 'server', access: 'secret', optional: true }),
